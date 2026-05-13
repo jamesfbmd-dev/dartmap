@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dart Map Explorer</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+    
+    <style>
+        body { 
+            margin: 0; 
+            overflow: hidden; 
+            background-color: #0f172a; /* Tailwind slate-900 */
+            color: white; 
+            font-family: 'Inter', sans-serif; 
+        }
+
+        #map-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 1;
+        }
+
+        .ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 1000;
+        }
+
+        .pointer-events-auto {
+            pointer-events: auto;
+        }
+
+        .no-select {
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        /* Flying dart animation element */
+        .flying-dart {
+            position: absolute;
+            pointer-events: none;
+            z-index: 2000;
+            transition: transform 0.8s cubic-bezier(0.25, 1, 0.5, 1), opacity 0.2s ease-in;
+            /* Center the origin so it scales to the tip */
+            transform-origin: bottom center;
+            filter: drop-shadow(0 10px 8px rgba(0,0,0,0.5));
+        }
+
+        /* Marker CSS and Ripple Effect */
+        .leaflet-marker-icon.custom-dart {
+            background: transparent;
+            border: none;
+        }
+
+        .ripple {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 20px;
+            height: 20px;
+            background: transparent;
+            border: 2px solid #ef4444;
+            border-radius: 50%;
+            opacity: 1;
+            animation: ripple-effect 1s cubic-bezier(0, 0.2, 0.8, 1) forwards;
+        }
+
+        @keyframes ripple-effect {
+            0% {
+                width: 0px;
+                height: 0px;
+                opacity: 1;
+            }
+            100% {
+                width: 80px;
+                height: 80px;
+                opacity: 0;
+                border-width: 0px;
+            }
+        }
+        
+        /* Hide leaflet attribution to keep UI clean, optional but looks better */
+        .leaflet-control-attribution {
+            background: rgba(15, 23, 42, 0.7) !important;
+            color: #94a3b8 !important;
+        }
+        .leaflet-control-attribution a {
+            color: #38bdf8 !important;
+        }
+    </style>
+</head>
+<body>
+    <div id="map-container"></div>
+
+    <div class="ui-layer">
+        
+        <!-- Header & Controls -->
+        <div class="absolute top-4 left-1/2 -translate-x-1/2 sm:top-6 sm:left-6 sm:translate-x-0 pointer-events-auto bg-slate-900/80 backdrop-blur-md border border-slate-700 p-4 sm:p-6 rounded-2xl shadow-2xl flex flex-col w-[calc(100vw-2rem)] max-w-[350px] transition-all z-[1000]">
+            
+            <!-- Header (Toggleable) -->
+            <div id="toggle-panel-btn" class="flex justify-between items-center w-full cursor-pointer no-select group">
+                <div class="flex flex-col items-start">
+                    <h1 class="text-xl sm:text-2xl font-bold text-sky-400 tracking-wide">World Map Darts</h1>
+                    <p class="text-[10px] sm:text-xs text-slate-400">Powered by OpenStreetMap</p>
+                </div>
+                <button class="text-slate-400 group-hover:text-sky-300 transition-colors p-1" aria-label="Toggle Panel">
+                    <div id="toggle-icon">
+                        <!-- Default Chevron Up -->
+                        <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>
+                    </div>
+                </button>
+            </div>
+            
+            <!-- Collapsible Content -->
+            <div id="panel-content" class="grid transition-all duration-300 ease-in-out origin-top" style="grid-template-rows: 1fr; opacity: 1;">
+                <div class="overflow-hidden">
+                    <div class="flex flex-col gap-4 mt-4 sm:mt-5 w-full">
+                        <div class="w-full flex flex-col gap-2">
+                            <div class="flex justify-between items-center text-sm">
+                                <span class="text-slate-300">Power Level</span>
+                                <span id="power-display" class="font-mono text-sky-300 font-bold">50%</span>
+                            </div>
+                            <input type="range" id="power-slider" min="1" max="100" value="50" class="w-full h-2 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-sky-500">
+                            <div class="flex justify-between text-[10px] text-slate-500 mt-1 uppercase tracking-wider">
+                                <span>Precision</span>
+                                <span>Wild</span>
+                            </div>
+                        </div>
+
+                        <button id="throw-btn" class="w-full bg-sky-500 hover:bg-sky-400 text-slate-900 font-bold py-3 px-4 rounded-xl shadow-[0_0_15px_rgba(14,165,233,0.4)] transition-all transform hover:scale-[1.02] active:scale-95 flex items-center justify-center gap-2 text-sm sm:text-base">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 21v-8.5a1.5 1.5 0 0 1 3 0V21"></path><path d="M12.5 12.5 21 4"></path><path d="m17 4 4-4-4 4Z"></path><path d="M21 4c0 1.2-.5 3-1.5 4.5l-6 6c-1.5 1-3.3 1.5-4.5 1.5l-5 5-2-2 5-5c0-1.2.5-3 1.5-4.5l6-6c1.5-1 3.3-1.5 4.5-1.5l2 2Z"></path></svg>
+                            Throw Dart
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Stats Footer -->
+        <div class="absolute bottom-6 left-1/2 -translate-x-1/2 sm:bottom-6 sm:left-6 sm:translate-x-0 pointer-events-auto flex gap-2 sm:gap-4 justify-center sm:justify-start z-[1000] w-[calc(100vw-2rem)] sm:w-auto">
+            <div class="bg-slate-900/80 backdrop-blur-md border border-slate-700 px-4 sm:px-6 py-2 sm:py-3 rounded-full flex items-center gap-2 sm:gap-3 shadow-xl w-full sm:w-auto justify-center">
+                <span class="text-slate-400 text-xs sm:text-sm whitespace-nowrap">Darts Thrown:</span>
+                <span id="dart-count" class="text-lg sm:text-xl font-bold text-white font-mono">0</span>
+            </div>
+            <button id="clear-btn" class="bg-slate-900/80 hover:bg-slate-700 backdrop-blur-md border border-slate-700 px-4 sm:px-6 py-2 sm:py-3 rounded-full text-slate-300 text-xs sm:text-sm shadow-xl transition-colors whitespace-nowrap">
+                Clear Map
+            </button>
+        </div>
+    </div>
+
+    <script>
+        // Application State
+        const state = {
+            isThrowing: false,
+            dartCount: 0,
+            isMinimized: false
+        };
+
+        // DOM Elements
+        const elements = {
+            throwBtn: document.getElementById('throw-btn'),
+            clearBtn: document.getElementById('clear-btn'),
+            powerSlider: document.getElementById('power-slider'),
+            powerDisplay: document.getElementById('power-display'),
+            dartCountDisplay: document.getElementById('dart-count'),
+            toggleBtn: document.getElementById('toggle-panel-btn'),
+            panelContent: document.getElementById('panel-content'),
+            toggleIcon: document.getElementById('toggle-icon')
+        };
+        
+        // SVG strings for toggle icons
+        const chevronUpSVG = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>`;
+        const chevronDownSVG = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`;
+
+        // SVG string for the dart (reused in animation and map marker)
+        const dartSVG = `
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ef4444" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 22s-8-4.5-8-11.8A8 8 0 0 1 12 2a8 8 0 0 1 8 8.2c0 7.3-8 11.8-8 11.8z" fill="#ef4444"/>
+                <circle cx="12" cy="10" r="3" fill="#ffffff" stroke="none"/>
+            </svg>
+        `;
+
+        // Initialize Leaflet Map
+        const map = L.map('map-container', {
+            center: [20, 0], // Center roughly over Africa/Atlantic
+            zoom: 3,
+            minZoom: 2,
+            maxZoom: 18,
+            zoomControl: false // Hide default zoom controls to keep UI clean
+        });
+
+        // Add Zoom control to bottom right to avoid UI clash
+        L.control.zoom({
+            position: 'bottomright'
+        }).addTo(map);
+
+        // Add Map Tiles (Using standard OpenStreetMap light theme)
+        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+            maxZoom: 19
+        }).addTo(map);
+
+        // Layer Group for all the darts
+        const dartsLayer = L.layerGroup().addTo(map);
+
+        // Create a custom Leaflet Icon using our SVG
+        const dartIcon = L.divIcon({
+            html: `<div style="position: relative;">
+                    ${dartSVG}
+                    <div class="ripple"></div>
+                   </div>`,
+            className: 'custom-dart',
+            iconSize: [24, 24],
+            iconAnchor: [12, 24] // Anchor at the bottom center of the pin
+        });
+
+        // UI Listeners
+        elements.toggleBtn.addEventListener('click', () => {
+            state.isMinimized = !state.isMinimized;
+            if (state.isMinimized) {
+                elements.panelContent.style.gridTemplateRows = '0fr';
+                elements.panelContent.style.opacity = '0';
+                elements.toggleIcon.innerHTML = chevronDownSVG;
+            } else {
+                elements.panelContent.style.gridTemplateRows = '1fr';
+                elements.panelContent.style.opacity = '1';
+                elements.toggleIcon.innerHTML = chevronUpSVG;
+            }
+        });
+
+        elements.powerSlider.addEventListener('input', (e) => {
+            elements.powerDisplay.innerText = `${e.target.value}%`;
+        });
+
+        elements.clearBtn.addEventListener('click', () => {
+            dartsLayer.clearLayers();
+            state.dartCount = 0;
+            elements.dartCountDisplay.innerText = state.dartCount;
+        });
+
+        // Main Throwing Logic
+        elements.throwBtn.addEventListener('click', () => {
+            if (state.isThrowing) return;
+            state.isThrowing = true;
+
+            // 1. Lock UI & Map Interactions
+            elements.throwBtn.disabled = true;
+            elements.throwBtn.classList.add('opacity-50', 'cursor-not-allowed');
+            map.dragging.disable();
+            map.touchZoom.disable();
+            map.doubleClickZoom.disable();
+            map.scrollWheelZoom.disable();
+            map.keyboard.disable();
+
+            // 2. Calculate the target based on power and current screen center
+            const power = parseInt(elements.powerSlider.value, 10) / 100;
+            
+            // Get map dimensions in pixels
+            const mapSize = map.getSize();
+            const centerX = mapSize.x / 2;
+            const centerY = mapSize.y / 2;
+
+            // Calculate a random offset radius based on power
+            // 100% power reaches the edge of the screen, 1% keeps it dead center
+            const maxRadiusX = mapSize.x / 2.2; 
+            const maxRadiusY = mapSize.y / 2.2;
+            
+            // Random point in an ellipse
+            const angle = Math.random() * Math.PI * 2;
+            const r = Math.sqrt(Math.random()); // ensures uniform distribution within the circle/ellipse
+            
+            const offsetX = Math.cos(angle) * (maxRadiusX * power) * r;
+            const offsetY = Math.sin(angle) * (maxRadiusY * power) * r;
+
+            const targetPixelX = centerX + offsetX;
+            const targetPixelY = centerY + offsetY;
+
+            // Convert screen pixel target to geographic coordinates (LatLng)
+            const targetLatLng = map.containerPointToLatLng(L.point(targetPixelX, targetPixelY));
+
+            // 3. Create the animation element
+            const flyingDart = document.createElement('div');
+            flyingDart.innerHTML = dartSVG;
+            flyingDart.className = 'flying-dart';
+            
+            // Starting position: bottom center of the screen, scaled up
+            flyingDart.style.left = `${window.innerWidth / 2 - 12}px`; // Center horizontally
+            flyingDart.style.top = `${window.innerHeight + 50}px`; // Below screen
+            flyingDart.style.transform = 'scale(4)';
+            flyingDart.style.opacity = '0';
+            
+            document.body.appendChild(flyingDart);
+
+            // Force reflow so transition applies
+            void flyingDart.offsetWidth;
+
+            // Trigger animation
+            flyingDart.style.opacity = '1';
+            // Adjust offset so the tip of the dart lands exactly on the point
+            flyingDart.style.left = `${targetPixelX - 12}px`; 
+            flyingDart.style.top = `${targetPixelY - 24}px`; 
+            flyingDart.style.transform = 'scale(1)';
+
+            // 4. Handle animation completion
+            setTimeout(() => {
+                // Remove animated DOM element
+                flyingDart.remove();
+
+                // Lock it in: Add actual Leaflet marker to the map geometry
+                L.marker(targetLatLng, { icon: dartIcon }).addTo(dartsLayer);
+
+                // Update Stats
+                state.dartCount++;
+                elements.dartCountDisplay.innerText = state.dartCount;
+
+                // Unlock UI & Map Interactions
+                state.isThrowing = false;
+                elements.throwBtn.disabled = false;
+                elements.throwBtn.classList.remove('opacity-50', 'cursor-not-allowed');
+                map.dragging.enable();
+                map.touchZoom.enable();
+                map.doubleClickZoom.enable();
+                map.scrollWheelZoom.enable();
+                map.keyboard.enable();
+
+            }, 800); // 800ms matches the CSS transition time
+        });
+    </script>
+</body>
+</html>
